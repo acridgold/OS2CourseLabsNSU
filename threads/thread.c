@@ -23,6 +23,15 @@ void* mythread(void* arg)
 
     targ->returned_id = pthread_self();
 
+    printf("mythread [%lu]: до local=%d  global_var=%d\n",
+           (unsigned long)pthread_self(), local, global_var);
+
+    local = local + 100;
+    global_var = global_var + 100;
+
+    printf("mythread [%lu]: после local=%d  global_var=%d\n",
+           (unsigned long)pthread_self(), local, global_var);
+
     printf("mythread: pid=%d ppid=%d gettid=%d\n", getpid(), getppid(), gettid());
     printf("mythread: pthread_self() = %lu\n", pthread_self());
     printf("mythread: local=%p local_static=%p local_const=%p global_var=%p\n\n",
@@ -65,16 +74,8 @@ int main()
     pthread_join(tid1, NULL);
     pthread_join(tid2, NULL);
 
-    printf("||| tid1 & arg1.returned_id:\n");
-    printf("|  tid1 = %lu\n", (unsigned long)tid1);
-    printf("|  arg1.returned_id = %lu\n", arg1.returned_id);
-    printf("|  pthread_equal(tid1, arg1.returned_id) = %d\n\n",
-           pthread_equal(tid1, arg1.returned_id));
-
-    printf("||| tid2 & arg2.returned_id:\n");
-    printf("|  tid2 = %lu\n", (unsigned long)tid2);
-    printf("|  arg2.returned_id = %lu\n", arg2.returned_id);
-    printf("|  pthread_equal(tid2, arg2.returned_id) = %d\n", pthread_equal(tid2, arg2.returned_id));
+    printf("main: local=%d\n", local);
+    printf("main: global_var=%d\n\n", global_var);
 
     return 0;
 }
