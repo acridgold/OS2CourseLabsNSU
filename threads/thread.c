@@ -23,13 +23,7 @@ void* mythread(void* arg)
 
     targ->returned_id = pthread_self();
 
-    printf("mythread [%lu]: до local=%d  global_var=%d\n",
-           (unsigned long)pthread_self(), local, global_var);
-
-    local = local + 100;
-    global_var = global_var + 100;
-
-    printf("mythread [%lu]: после local=%d  global_var=%d\n",
+    printf("mythread [%lu]: до изменения: local=%d  global_var=%d\n",
            (unsigned long)pthread_self(), local, global_var);
 
     printf("mythread: pid=%d ppid=%d gettid=%d\n", getpid(), getppid(), gettid());
@@ -37,6 +31,15 @@ void* mythread(void* arg)
     printf("mythread: local=%p local_static=%p local_const=%p global_var=%p\n\n",
            (void*)&local, (void*)&local_static,
            (void*)&local_const, (void*)&global_var);
+    sleep(8);
+
+    local = local + 100;
+    global_var = global_var + 100;
+
+    printf("mythread [%lu]: после изменения: local=%d  global_var=%d\n\n",
+           (unsigned long)pthread_self(), local, global_var);
+
+    sleep(8);
 
     return NULL;
 }
@@ -50,6 +53,8 @@ int main()
     static int local_static = 400;
     const int local_const = 500;
 
+    printf("watch -d -n 1 cat /proc/%d/maps\n", getpid());
+    sleep(10);
     printf("main: pid=%d ppid=%d gettid=%d\n", getpid(), getppid(), gettid());
     printf("main: pthread_self() = %lu\n", pthread_self());
     printf("main: local=%p local_static=%p local_const=%p global_var=%p\n\n", \
@@ -70,10 +75,11 @@ int main()
         printf("main: pthread_create() failed: %s\n", strerror(err1));
         return -1;
     }
-
+    sleep(5);
     pthread_join(tid1, NULL);
     pthread_join(tid2, NULL);
 
+    sleep(10);
     printf("main: local=%d\n", local);
     printf("main: global_var=%d\n\n", global_var);
 
