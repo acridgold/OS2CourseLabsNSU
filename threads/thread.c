@@ -10,7 +10,7 @@ void* mythread(void* arg)
 {
     sleep(1);
     printf("mythread: done\n");
-    pthread_exit("42");
+    pthread_exit("hello world");
 }
 
 int main()
