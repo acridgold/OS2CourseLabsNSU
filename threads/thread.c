@@ -8,30 +8,29 @@
 
 void* mythread(void* arg)
 {
-    sleep(1);
-    printf("mythread: done\n");
-    pthread_exit("hello world");
+    printf("mythread: tid = %d\n", gettid());
+    return NULL;
 }
 
 int main()
 {
-    pthread_t tid;
     void* ret = NULL;
 
-    int err = pthread_create(&tid, NULL, mythread, NULL);
-    if (err)
+    while (true)
     {
-        printf("main: pthread_create() failed: %s\n", strerror(err));
-        return -1;
-    }
+        pthread_t tid;
 
-    if (pthread_join(tid, &ret))
-    {
-        printf("main: pthread_join() failed: %s\n", strerror(err));
-    }
+        int err = pthread_create(&tid, NULL, mythread, NULL);
+        if (err)
+        {
+            printf("main: pthread_create() failed: %s\n", strerror(err));
+            return -1;
+        }
 
-    char* p = ret;
-    printf("main: returned from mythread: %s\n", p);
-    printf("main: done\n");
+        if (pthread_join(tid, &ret))
+        {
+            printf("main: pthread_join() failed: %s\n", strerror(err));
+        }
+    }
     return 0;
 }
