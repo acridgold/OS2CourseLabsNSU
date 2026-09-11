@@ -15,22 +15,14 @@ void* mythread(void* arg)
 
 int main()
 {
-    void* ret = NULL;
-
     while (true)
     {
         pthread_t tid;
-
         int err = pthread_create(&tid, NULL, mythread, NULL);
         if (err)
         {
             printf("main: pthread_create() failed: %s\n", strerror(err));
             return -1;
-        }
-
-        if (pthread_join(tid, &ret))
-        {
-            printf("main: pthread_join() failed: %s\n", strerror(err));
         }
     }
     return 0;
