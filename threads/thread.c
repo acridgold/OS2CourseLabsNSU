@@ -9,6 +9,7 @@
 void* mythread(void* arg)
 {
     printf("mythread: tid = %d\n", gettid());
+    pthread_detach(pthread_self());
     return NULL;
 }
 
