@@ -9,21 +9,39 @@
 void* mythread(void* arg)
 {
     printf("mythread: tid = %d\n", gettid());
-    pthread_detach(pthread_self());
     return NULL;
 }
 
 int main()
 {
+    pthread_attr_t attr;
+    int err;
+
+    err = pthread_attr_init(&attr);
+    if (err) {
+        printf("main: pthread_attr_init() failed: %s\n", strerror(err));
+        return -1;
+    }
+
+    err = pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
+    if (err) {
+        printf("main: pthread_attr_setdetachstate() failed: %s\n", strerror(err));
+        pthread_attr_destroy(&attr);
+        return -1;
+    }
+
     while (true)
     {
         pthread_t tid;
-        int err = pthread_create(&tid, NULL, mythread, NULL);
+        err = pthread_create(&tid, &attr, mythread, NULL);
         if (err)
         {
             printf("main: pthread_create() failed: %s\n", strerror(err));
+            pthread_attr_destroy(&attr);
             return -1;
         }
     }
+
+    pthread_attr_destroy(&attr);
     return 0;
 }
