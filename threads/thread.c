@@ -1,16 +1,34 @@
 #define _GNU_SOURCE
 #include <stdio.h>
+#include <stdlib.h>
 #include <pthread.h>
 #include <string.h>
 #include <unistd.h>
 
+void cleanup_handler(void* arg)
+{
+    printf("cleanup: freeing memory at %p\n", arg);
+    free(arg);
+}
+
 void* mythread(void* arg)
 {
-    int i=0;
-    while (1) {
-        i++;
-        //pthread_testcancel();
+    char* str = malloc(strlen("hello world") + 1);
+    if (!str) {
+        printf("mythread: malloc() failed\n");
+        return NULL;
     }
+    strcpy(str, "hello world");
+
+    pthread_cleanup_push(cleanup_handler, str);
+
+    while (1) {
+        printf("mythread: %s\n", str);
+        sleep(1);
+    }
+
+    pthread_cleanup_pop(1);
+
     return NULL;
 }
 
@@ -25,7 +43,7 @@ int main()
         return -1;
     }
 
-    sleep(1);
+    sleep(3);
 
     err = pthread_cancel(tid);
     if (err) {
