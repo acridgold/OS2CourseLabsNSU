@@ -12,6 +12,10 @@ static void* hello(void* arg)
 
 int main(void)
 {
+
+    /* gcc -c mythread/mythread.c -I mythread -o mythread/mythread.o
+     * gcc thread.c -I mythread -L. -lmythread -o thread_static
+     */
     mythread_t t;
 
     int r = mythread_create(&t, hello, (void*)42);
