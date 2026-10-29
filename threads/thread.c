@@ -1,29 +1,20 @@
-#include "mythread/mythread.h"
+#include "mythread/uthread.h"
 #include <stdio.h>
 #include <unistd.h>
 
-static volatile int done;
-
-static void* hello(void* arg)
+static void* worker(void* arg)
 {
-    done = (int)(long)arg;
-    return NULL;
+    printf("поток получил: %s\n", (char*)arg);
+    return arg;
 }
 
 int main(void)
 {
-
-    /* gcc -c mythread/mythread.c -I mythread -o mythread/mythread.o
-     * gcc thread.c -I mythread -L. -lmythread -o thread_static
-     */
-    mythread_t t;
-
-    int r = mythread_create(&t, hello, (void*)42);
-    printf("mythread_create вернул %d\n", r);
-
-    sleep(1);
-    printf("поток записал: %d (ожидаем 42)\n", done);
-
-    printf("create(NULL, ...) = %d\n", mythread_create(NULL, hello, NULL));
+    // gcc -Wall -Wextra -I uthread main.c mythread/uthread.c -o demo
+    uthread_t t;
+    if (uthread_create(&t, worker, "привет") == 0)
+        printf("успех, результат: %s\n", (char*)t.retval);
+    else
+        printf("неуспех\n");
     return 0;
 }
