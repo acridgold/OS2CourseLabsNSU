@@ -21,7 +21,7 @@ int uthread_create(uthread_t *thread, void *(*start_routine)(void *), void *arg)
         return -1;
 
     ucontext_t caller;
-    if (getcontext(&thread->ctx) == -1) {
+    if (getcontext(&thread->ctx) == -1) { // Собираем состояние main
         free(stack);
         return -1;
     }
@@ -29,13 +29,13 @@ int uthread_create(uthread_t *thread, void *(*start_routine)(void *), void *arg)
     thread->ctx.uc_stack.ss_size = STACK_SIZE;
     thread->ctx.uc_link = &caller;
     thread->retval = NULL;
-    makecontext(&thread->ctx, execute, 0);
+    makecontext(&thread->ctx, execute, 0); // Меняем структуру так, чтобы сразу исполнялась execute с аргументами
 
     cur_thread = thread;
     cur_fn = start_routine;
     cur_arg = arg;
 
-    if (swapcontext(&caller, &thread->ctx) == -1) {
+    if (swapcontext(&caller, &thread->ctx) == -1) { // Сохраняем контекст в caller и переключаемся на ctx, aka. Запуск
         free(stack);
         return -1;
     }
