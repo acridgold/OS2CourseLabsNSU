@@ -44,7 +44,21 @@ queue_t* queue_init(int max_count) {
 }
 
 void queue_destroy(queue_t *q) {
-	// TODO: It's needed to implement this function
+	if (!q)
+		return;
+
+	pthread_cancel(q->qmonitor_tid);
+	pthread_join(q->qmonitor_tid, NULL);
+
+	qnode_t *current = q->first;
+
+	while (current) {
+		qnode_t *next = current->next;
+		free(current);
+		current = next;
+	}
+
+	free(q);
 }
 
 int queue_add(queue_t *q, int val) {
