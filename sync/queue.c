@@ -66,6 +66,10 @@ int queue_add(queue_t *q, int val) {
 
 	assert(q->count <= q->max_count);
 
+	// fixme: При маленьком размере очередь чаще переполняется =>
+	//		увеличивается количество неудачных попыток добавления.
+	//		Проверка count выполняется без синхронизации.
+	//		ПРО РАЗМЕР ОЧЕРЕДИ
 	if (q->count == q->max_count)
 		return 0;
 
@@ -81,10 +85,14 @@ int queue_add(queue_t *q, int val) {
 	if (!q->first)
 		q->first = q->last = new;
 	else {
+		// fixme: Одновременное добавление элементов из нескольких потоков
+		//		может привести к потере узлов и повреждению связей списка.
 		q->last->next = new;
 		q->last = q->last->next;
 	}
 
+	// fixme: Гонка данных при изменении count и add_count.
+	//		Инкементация не атомарна.
 	q->count++;
 	q->add_count++;
 
@@ -99,6 +107,8 @@ int queue_get(queue_t *q, int *val) {
 	if (q->count == 0)
 		return 0;
 
+	// fixme: Несколько потоков могут одновременно прочитать first,
+	//		что приводит к потере элементов и use-after-free.
 	qnode_t *tmp = q->first;
 
 	*val = tmp->val;
@@ -112,6 +122,8 @@ int queue_get(queue_t *q, int *val) {
 }
 
 void queue_print_stats(queue_t *q) {
+	// fixme: Монитор читает статистику одновременно с изменением её другими
+	//		потоками. При увеличении нагрузки значения могут быть несогласованными.
 	printf("queue stats: current size %d; attempts: (%ld %ld %ld); counts (%ld %ld %ld)\n",
 		q->count,
 		q->add_attempts, q->get_attempts, q->add_attempts - q->get_attempts,
