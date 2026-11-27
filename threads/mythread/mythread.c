@@ -41,6 +41,42 @@ static void reap(void)
     }
 }
 
+static int cleaner_started = 0;
+
+static int cleaner(void* arg)
+{
+    (void)arg;
+
+    while (1)
+    {
+        reap();
+        usleep(10000);
+    }
+    return 0;
+}
+
+static int start_cleaner(void)
+{
+    char* stack = mmap(NULL, STACK_SIZE, PROT_READ | PROT_WRITE,
+                       MAP_PRIVATE | MAP_ANONYMOUS | MAP_STACK, -1, 0);
+
+    if (stack == MAP_FAILED)
+        return -1;
+
+    void* stack_top = (void*)(((uintptr_t)stack + STACK_SIZE) & ~(uintptr_t)15);
+    
+    int flags = CLONE_VM | CLONE_FS | CLONE_FILES | CLONE_SIGHAND |
+                CLONE_THREAD | CLONE_SYSVSEM;
+
+    if (clone(cleaner, stack_top, flags, NULL) == -1)
+    {
+        munmap(stack, STACK_SIZE);
+        return -1;
+    }
+
+    return 0;
+}
+
 static int entry(void* p)
 {
     struct mythread* t = p;
@@ -52,6 +88,12 @@ int mythread_create(mythread_t* thread, void*(*start_routine)(void*), void* arg)
 {
     if (!thread || !start_routine)
         return EINVAL;
+
+    if (!cleaner_started)
+    {
+        if (start_cleaner() == 0)
+            cleaner_started = 1;
+    }
 
     reap();
 
@@ -113,5 +155,3 @@ int mythread_detach(mythread_t t)
     reap();
     return 0;
 }
-
-// todo: поток-чистильщик
