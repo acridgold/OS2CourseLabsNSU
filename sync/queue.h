@@ -22,7 +22,7 @@ typedef struct _Queue {
 	pthread_t qmonitor_tid;
 
 	sem_t empty;
-	sem_t full;
+	sem_t items_available;
 	sem_t mutex;
 
 	int count;

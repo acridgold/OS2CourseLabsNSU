@@ -38,19 +38,19 @@ queue_t* queue_init(int max_count)
     q->add_attempts = q->get_attempts = 0;
     q->add_count = q->get_count = 0;
 
-    if (sem_init(&q->empty, 0, max_count) == -1)
+    if (sem_init(&q->empty, PTHREAD_PROCESS_PRIVATE, max_count) == -1)
     {
         perror("Cannot initialize empty semaphore");
         abort();
     }
 
-    if (sem_init(&q->full, 0, 0) == -1)
+    if (sem_init(&q->items_available, PTHREAD_PROCESS_PRIVATE, 0) == -1)
     {
-        perror("Cannot initialize full semaphore");
+        perror("Cannot initialize items_available semaphore");
         abort();
     }
 
-    if (sem_init(&q->mutex, 0, 1) == -1)
+    if (sem_init(&q->mutex, PTHREAD_PROCESS_PRIVATE, 1) == -1)
     {
         perror("Cannot initialize mutex semaphore");
         abort();
@@ -84,7 +84,7 @@ void queue_destroy(queue_t* q)
     }
 
     sem_destroy(&q->empty);
-    sem_destroy(&q->full);
+    sem_destroy(&q->items_available);
     sem_destroy(&q->mutex);
 
     free(q);
@@ -125,7 +125,7 @@ int queue_add(queue_t* q, int val)
     q->add_count++;
 
     sem_post(&q->mutex);
-    sem_post(&q->full);
+    sem_post(&q->items_available);
 
     return 1;
 }
@@ -137,7 +137,7 @@ int queue_get(queue_t* q, int* val)
     sem_post(&q->mutex);
 
     // Ждём появления элемента
-    sem_wait(&q->full);
+    sem_wait(&q->items_available);
 
     sem_wait(&q->mutex);
 
