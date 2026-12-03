@@ -34,6 +34,11 @@ queue_t* queue_init(int max_count) {
 	q->add_attempts = q->get_attempts = 0;
 	q->add_count = q->get_count = 0;
 
+	if (pthread_spin_init(&q->lock, PTHREAD_PROCESS_PRIVATE) != 0) {
+		printf("Cannot initialize spinlock\n");
+		abort();
+	}
+
 	err = pthread_create(&q->qmonitor_tid, NULL, qmonitor, q);
 	if (err) {
 		printf("queue_init: pthread_create() failed: %s\n", strerror(err));
@@ -58,21 +63,12 @@ void queue_destroy(queue_t *q) {
 		current = next;
 	}
 
+	pthread_spin_destroy(&q->lock);
+
 	free(q);
 }
 
 int queue_add(queue_t *q, int val) {
-	q->add_attempts++;
-
-	assert(q->count <= q->max_count);
-
-	// fixme: При маленьком размере очередь чаще переполняется =>
-	//		увеличивается количество неудачных попыток добавления.
-	//		Проверка count выполняется без синхронизации.
-	//		ПРО РАЗМЕР ОЧЕРЕДИ
-	if (q->count == q->max_count)
-		return 0;
-
 	qnode_t *new = malloc(sizeof(qnode_t));
 	if (!new) {
 		printf("Cannot allocate memory for new node\n");
@@ -82,51 +78,70 @@ int queue_add(queue_t *q, int val) {
 	new->val = val;
 	new->next = NULL;
 
+	pthread_spin_lock(&q->lock);
+
+	q->add_attempts++;
+
+	assert(q->count <= q->max_count);
+
+	if (q->count == q->max_count) {
+		pthread_spin_unlock(&q->lock);
+		free(new);
+		return 0;
+	}
+
 	if (!q->first)
 		q->first = q->last = new;
 	else {
-		// fixme: Одновременное добавление элементов из нескольких потоков
-		//		может привести к потере узлов и повреждению связей списка.
 		q->last->next = new;
-		q->last = q->last->next;
+		q->last = new;
 	}
 
-	// fixme: Гонка данных при изменении count и add_count.
-	//		Инкементация не атомарна.
 	q->count++;
 	q->add_count++;
+
+	pthread_spin_unlock(&q->lock);
 
 	return 1;
 }
 
 int queue_get(queue_t *q, int *val) {
+	pthread_spin_lock(&q->lock);
+
 	q->get_attempts++;
 
 	assert(q->count >= 0);
 
-	if (q->count == 0)
+	if (q->count == 0) {
+		pthread_spin_unlock(&q->lock);
 		return 0;
+	}
 
-	// fixme: Несколько потоков могут одновременно прочитать first,
-	//		что приводит к потере элементов и use-after-free.
 	qnode_t *tmp = q->first;
 
 	*val = tmp->val;
-	q->first = q->first->next;
+	q->first = tmp->next;
 
-	free(tmp);
+	if (!q->first)
+		q->last = NULL;
+
 	q->count--;
 	q->get_count++;
+
+	pthread_spin_unlock(&q->lock);
+
+	free(tmp);
 
 	return 1;
 }
 
 void queue_print_stats(queue_t *q) {
-	// fixme: Монитор читает статистику одновременно с изменением её другими
-	//		потоками. При увеличении нагрузки значения могут быть несогласованными.
+	pthread_spin_lock(&q->lock);
+
 	printf("queue stats: current size %d; attempts: (%ld %ld %ld); counts (%ld %ld %ld)\n",
 		q->count,
 		q->add_attempts, q->get_attempts, q->add_attempts - q->get_attempts,
 		q->add_count, q->get_count, q->add_count -q->get_count);
+	pthread_spin_unlock(&q->lock);
 }
 
