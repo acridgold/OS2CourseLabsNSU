@@ -19,7 +19,7 @@ typedef struct _Queue {
 	qnode_t *last;
 
 	pthread_t qmonitor_tid;
-	pthread_spinlock_t lock;
+	pthread_mutex_t lock;
 
 	int count;
 	int max_count;

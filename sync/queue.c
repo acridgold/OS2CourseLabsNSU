@@ -34,8 +34,8 @@ queue_t* queue_init(int max_count) {
 	q->add_attempts = q->get_attempts = 0;
 	q->add_count = q->get_count = 0;
 
-	if (pthread_spin_init(&q->lock, PTHREAD_PROCESS_PRIVATE) != 0) {
-		printf("Cannot initialize spinlock\n");
+	if (pthread_mutex_init(&q->lock, PTHREAD_PROCESS_PRIVATE) != 0) {
+		printf("Cannot initialize mutexlock\n");
 		abort();
 	}
 
@@ -63,7 +63,7 @@ void queue_destroy(queue_t *q) {
 		current = next;
 	}
 
-	pthread_spin_destroy(&q->lock);
+	pthread_mutex_destroy(&q->lock);
 
 	free(q);
 }
@@ -78,14 +78,14 @@ int queue_add(queue_t *q, int val) {
 	new->val = val;
 	new->next = NULL;
 
-	pthread_spin_lock(&q->lock);
+	pthread_mutex_lock(&q->lock);
 
 	q->add_attempts++;
 
 	assert(q->count <= q->max_count);
 
 	if (q->count == q->max_count) {
-		pthread_spin_unlock(&q->lock);
+		pthread_mutex_unlock(&q->lock);
 		free(new);
 		return 0;
 	}
@@ -100,20 +100,20 @@ int queue_add(queue_t *q, int val) {
 	q->count++;
 	q->add_count++;
 
-	pthread_spin_unlock(&q->lock);
+	pthread_mutex_unlock(&q->lock);
 
 	return 1;
 }
 
 int queue_get(queue_t *q, int *val) {
-	pthread_spin_lock(&q->lock);
+	pthread_mutex_lock(&q->lock);
 
 	q->get_attempts++;
 
 	assert(q->count >= 0);
 
 	if (q->count == 0) {
-		pthread_spin_unlock(&q->lock);
+		pthread_mutex_unlock(&q->lock);
 		return 0;
 	}
 
@@ -128,7 +128,7 @@ int queue_get(queue_t *q, int *val) {
 	q->count--;
 	q->get_count++;
 
-	pthread_spin_unlock(&q->lock);
+	pthread_mutex_unlock(&q->lock);
 
 	free(tmp);
 
@@ -136,12 +136,12 @@ int queue_get(queue_t *q, int *val) {
 }
 
 void queue_print_stats(queue_t *q) {
-	pthread_spin_lock(&q->lock);
+	pthread_mutex_lock(&q->lock);
 
 	printf("queue stats: current size %d; attempts: (%ld %ld %ld); counts (%ld %ld %ld)\n",
 		q->count,
 		q->add_attempts, q->get_attempts, q->add_attempts - q->get_attempts,
 		q->add_count, q->get_count, q->add_count -q->get_count);
-	pthread_spin_unlock(&q->lock);
+	pthread_mutex_unlock(&q->lock);
 }
 
