@@ -1,44 +1,49 @@
-#ifndef __FITOS_QUEUE_H__
-#define __FITOS_QUEUE_H__
+#ifndef QUEUE_H
+#define QUEUE_H
 
-#define _GNU_SOURCE
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-#include <errno.h>
-#include <sys/types.h>
-#include <unistd.h>
-#include <semaphore.h>
+#include <pthread.h>
 
-typedef struct _QueueNode {
-	int val;
-	struct _QueueNode *next;
-} qnode_t;
+// -DSYNC_SPIN / -DSYNC_RW / (по умолчанию мутекс)
+#if defined(SYNC_SPIN)
+#define SYNC_NAME "Спинлок"
+#define sync_t    pthread_spinlock_t
+#define SYNC_INIT(l) pthread_spin_init(l, 0)
+#define LOCK_R    pthread_spin_lock
+#define LOCK_W    pthread_spin_lock
+#define UNLOCK    pthread_spin_unlock
+#elif defined(SYNC_RW)
+#define SYNC_NAME "RW-блок"
+#define sync_t    pthread_rwlock_t
+#define SYNC_INIT(l) pthread_rwlock_init(l, NULL)
+#define LOCK_R    pthread_rwlock_rdlock
+#define LOCK_W    pthread_rwlock_wrlock
+#define UNLOCK    pthread_rwlock_unlock
+#else
+#define SYNC_NAME "Мьютекс"
+#define sync_t    pthread_mutex_t
+#define SYNC_INIT(l) pthread_mutex_init(l, NULL)
+#define LOCK_R    pthread_mutex_lock
+#define LOCK_W    pthread_mutex_lock
+#define UNLOCK    pthread_mutex_unlock
+#endif
 
-typedef struct _Queue {
-	qnode_t *first;
-	qnode_t *last;
+typedef struct _Node
+{
+    char value[100];
+    struct _Node* next;
+    sync_t sync;
+} Node;
 
-	pthread_t qmonitor_tid;
+typedef struct _Storage
+{
+    Node* first; // вечная голова
+} Storage;
 
-	sem_t empty;
-	sem_t items_available;
-	sem_t mutex;
+extern long iters[3];
+extern long swaps[3];
 
-	int count;
-	int max_count;
+Storage* storage_init(int len);
+void start_threads(Storage* s);
+int storage_check(Storage* s);
 
-	// queue statistics
-	long add_attempts;
-	long get_attempts;
-	long add_count;
-	long get_count;
-} queue_t;
-
-queue_t* queue_init(int max_count);
-void queue_destroy(queue_t *q);
-int queue_add(queue_t *q, int val);
-int queue_get(queue_t *q, int *val);
-void queue_print_stats(queue_t *q);
-
-#endif		// __FITOS_QUEUE_H__
+#endif

@@ -1,174 +1,201 @@
 #define _GNU_SOURCE
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
 #include <pthread.h>
-#include <assert.h>
 
 #include "queue.h"
 
-void* qmonitor(void* arg)
-{
-    queue_t* q = (queue_t*)arg;
+long iters[3];
+long swaps[3];
 
-    printf("qmonitor: [%d %d %d]\n", getpid(), getppid(), gettid());
+static Node* node_new(const char* str)
+{
+    Node* n = malloc(sizeof(Node));
+    if (!n)
+    {
+        printf("malloc failed\n");
+        abort();
+    }
+    strcpy(n->value, str);
+    n->next = NULL;
+    if (SYNC_INIT(&n->sync) != 0)
+    {
+        printf("sync init failed\n");
+        abort();
+    }
+    return n;
+}
+
+Storage* storage_init(int len)
+{
+    Storage* s = malloc(sizeof(Storage));
+    s->first = node_new("");
+    Node* last = s->first;
+
+    for (int i = 0; i < len; i++)
+    {
+        char buf[100];
+        int l = 1 + rand() % 99;
+        memset(buf, 'a', l);
+        buf[l] = '\0';
+        last->next = node_new(buf);
+        last = last->next;
+    }
+    return s;
+}
+
+static long count_pairs(Storage* s, int mode)
+{
+    long cnt = 0;
+
+    Node* cur = s->first;
+    LOCK_R(&cur->sync);
+    Node* nxt = cur->next;
+    if (!nxt)
+    {
+        UNLOCK(&cur->sync);
+        return 0;
+    }
+    LOCK_R(&nxt->sync);
+    UNLOCK(&cur->sync);
+    cur = nxt;
 
     while (1)
     {
-        queue_print_stats(q);
-        sleep(1);
-    }
+        nxt = cur->next;
+        if (!nxt)
+            break;
+        LOCK_R(&nxt->sync);
 
+        size_t a = strlen(cur->value);
+        size_t b = strlen(nxt->value);
+
+        switch (mode)
+        {
+        case 0:
+            if (a < b)
+                cnt++;
+            break;
+
+        case 1:
+            if (a > b)
+                cnt++;
+            break;
+
+        case 2:
+            if (a == b)
+                cnt++;
+            break;
+
+        default:
+            fprintf(stderr, "Error: invalid count_pairs mode %d\n", mode);
+            abort();
+        }
+
+        UNLOCK(&cur->sync);
+        cur = nxt;
+    }
+    UNLOCK(&cur->sync);
+    return cnt;
+}
+
+static void swap_pass(Storage* s, unsigned int* seed, long* counter)
+{
+    Node* prev = s->first;
+    LOCK_W(&prev->sync);
+    Node* a = prev->next;
+    if (!a)
+    {
+        UNLOCK(&prev->sync);
+        return;
+    }
+    LOCK_W(&a->sync);
+
+    while (1)
+    {
+        Node* b = a->next;
+        if (!b)
+            break;
+        LOCK_W(&b->sync);
+
+        if (rand_r(seed) % 2)
+        {
+            prev->next = b;
+            a->next = b->next;
+            b->next = a;
+            (*counter)++;
+
+            UNLOCK(&prev->sync);
+            prev = b; // следующая нода должна быть А
+        }
+        else
+        {
+            UNLOCK(&prev->sync);
+            prev = a;
+            a = b;
+        }
+    }
+    UNLOCK(&prev->sync);
+    UNLOCK(&a->sync);
+}
+
+typedef struct
+{
+    Storage* s;
+    int id;
+} targ_t;
+
+static void* scanner(void* arg)
+{
+    targ_t* t = arg;
+    while (1)
+    {
+        count_pairs(t->s, t->id);
+        iters[t->id]++;
+    }
     return NULL;
 }
 
-queue_t* queue_init(int max_count)
+static void* swapper(void* arg)
 {
-    int err;
-
-    queue_t* q = malloc(sizeof(queue_t));
-    if (!q)
-    {
-        printf("Cannot allocate memory for a queue\n");
-        abort();
-    }
-
-    q->first = NULL;
-    q->last = NULL;
-    q->max_count = max_count;
-    q->count = 0;
-
-    q->add_attempts = q->get_attempts = 0;
-    q->add_count = q->get_count = 0;
-
-    if (sem_init(&q->empty, PTHREAD_PROCESS_PRIVATE, max_count) == -1)
-    {
-        perror("Cannot initialize empty semaphore");
-        abort();
-    }
-
-    if (sem_init(&q->items_available, PTHREAD_PROCESS_PRIVATE, 0) == -1)
-    {
-        perror("Cannot initialize items_available semaphore");
-        abort();
-    }
-
-    if (sem_init(&q->mutex, PTHREAD_PROCESS_PRIVATE, 1) == -1)
-    {
-        perror("Cannot initialize mutex semaphore");
-        abort();
-    }
-
-    err = pthread_create(&q->qmonitor_tid, NULL, qmonitor, q);
-    if (err)
-    {
-        printf("queue_init: pthread_create() failed: %s\n", strerror(err));
-        abort();
-    }
-
-    return q;
+    targ_t* t = arg;
+    unsigned int seed = 12345 + t->id;
+    while (1)
+        swap_pass(t->s, &seed, &swaps[t->id]);
+    return NULL;
 }
 
-void queue_destroy(queue_t* q)
+void start_threads(Storage* s)
 {
-    if (!q)
-        return;
-
-    pthread_cancel(q->qmonitor_tid);
-    pthread_join(q->qmonitor_tid, NULL);
-
-    qnode_t* current = q->first;
-
-    while (current)
+    pthread_t tid;
+    for (int i = 0; i < 3; i++)
     {
-        qnode_t* next = current->next;
-        free(current);
-        current = next;
+        targ_t* a = malloc(sizeof(targ_t));
+        a->s = s;
+        a->id = i;
+        pthread_create(&tid, NULL, scanner, a);
+
+        targ_t* b = malloc(sizeof(targ_t));
+        b->s = s;
+        b->id = i;
+        pthread_create(&tid, NULL, swapper, b);
     }
-
-    sem_destroy(&q->empty);
-    sem_destroy(&q->items_available);
-    sem_destroy(&q->mutex);
-
-    free(q);
 }
 
-int queue_add(queue_t* q, int val)
+int storage_check(Storage* s)
 {
-    qnode_t* new = malloc(sizeof(qnode_t));
-    if (!new)
+    int cnt = 0;
+    Node* cur = s->first;
+    LOCK_R(&cur->sync);
+    while (cur->next)
     {
-        printf("Cannot allocate memory for new node\n");
-        abort();
+        Node* nxt = cur->next;
+        LOCK_R(&nxt->sync);
+        UNLOCK(&cur->sync);
+        cur = nxt;
+        cnt++;
     }
-
-    new->val = val;
-    new->next = NULL;
-
-    sem_wait(&q->mutex);
-    q->add_attempts++;
-    sem_post(&q->mutex);
-
-    // Ждём свободное место
-    sem_wait(&q->empty);
-
-    sem_wait(&q->mutex);
-
-    assert(q->count < q->max_count);
-
-    if (!q->first)
-        q->first = q->last = new;
-    else
-    {
-        q->last->next = new;
-        q->last = new;
-    }
-
-    q->count++;
-    q->add_count++;
-
-    sem_post(&q->mutex);
-    sem_post(&q->items_available);
-
-    return 1;
-}
-
-int queue_get(queue_t* q, int* val)
-{
-    sem_wait(&q->mutex);
-    q->get_attempts++;
-    sem_post(&q->mutex);
-
-    // Ждём появления элемента
-    sem_wait(&q->items_available);
-
-    sem_wait(&q->mutex);
-
-    assert(q->count > 0);
-
-    qnode_t* tmp = q->first;
-
-    *val = tmp->val;
-    q->first = tmp->next;
-
-    if (!q->first)
-        q->last = NULL;
-
-    q->count--;
-    q->get_count++;
-
-    sem_post(&q->mutex);
-    sem_post(&q->empty);
-
-    free(tmp);
-
-    return 1;
-}
-
-void queue_print_stats(queue_t* q)
-{
-    sem_wait(&q->mutex);
-
-    printf("queue stats: current size %d; attempts: (%ld %ld %ld); counts (%ld %ld %ld)\n",
-           q->count,
-           q->add_attempts, q->get_attempts, q->add_attempts - q->get_attempts,
-           q->add_count, q->get_count, q->add_count - q->get_count);
-    sem_post(&q->mutex);
+    UNLOCK(&cur->sync);
+    return cnt;
 }
