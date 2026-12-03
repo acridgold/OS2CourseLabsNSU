@@ -44,6 +44,12 @@ queue_t* queue_init(int max_count)
         abort();
     }
 
+    if (pthread_cond_init(&q->not_empty, NULL) != 0)
+    {
+        printf("Cannot initialize condition variable\n");
+        abort();
+    }
+
     err = pthread_create(&q->qmonitor_tid, NULL, qmonitor, q);
     if (err)
     {
@@ -71,6 +77,7 @@ void queue_destroy(queue_t* q)
         current = next;
     }
 
+    pthread_cond_destroy(&q->not_empty);
     pthread_mutex_destroy(&q->lock);
 
     free(q);
@@ -112,6 +119,8 @@ int queue_add(queue_t* q, int val)
     q->count++;
     q->add_count++;
 
+    pthread_cond_signal(&q->not_empty);
+
     pthread_mutex_unlock(&q->lock);
 
     return 1;
@@ -125,10 +134,9 @@ int queue_get(queue_t* q, int* val)
 
     assert(q->count >= 0);
 
-    if (q->count == 0)
+    while (q->count == 0)
     {
-        pthread_mutex_unlock(&q->lock);
-        return 0;
+        pthread_cond_wait(&q->not_empty, &q->lock);
     }
 
     qnode_t* tmp = q->first;
