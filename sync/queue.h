@@ -8,6 +8,7 @@
 #include <errno.h>
 #include <sys/types.h>
 #include <unistd.h>
+#include <semaphore.h>
 
 typedef struct _QueueNode {
 	int val;
@@ -19,8 +20,10 @@ typedef struct _Queue {
 	qnode_t *last;
 
 	pthread_t qmonitor_tid;
-	pthread_mutex_t lock;
-	pthread_cond_t not_empty;
+
+	sem_t empty;
+	sem_t full;
+	sem_t mutex;
 
 	int count;
 	int max_count;

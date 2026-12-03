@@ -38,15 +38,21 @@ queue_t* queue_init(int max_count)
     q->add_attempts = q->get_attempts = 0;
     q->add_count = q->get_count = 0;
 
-    if (pthread_mutex_init(&q->lock, PTHREAD_PROCESS_PRIVATE) != 0)
+    if (sem_init(&q->empty, 0, max_count) == -1)
     {
-        printf("Cannot initialize mutexlock\n");
+        perror("Cannot initialize empty semaphore");
         abort();
     }
 
-    if (pthread_cond_init(&q->not_empty, NULL) != 0)
+    if (sem_init(&q->full, 0, 0) == -1)
     {
-        printf("Cannot initialize condition variable\n");
+        perror("Cannot initialize full semaphore");
+        abort();
+    }
+
+    if (sem_init(&q->mutex, 0, 1) == -1)
+    {
+        perror("Cannot initialize mutex semaphore");
         abort();
     }
 
@@ -77,8 +83,9 @@ void queue_destroy(queue_t* q)
         current = next;
     }
 
-    pthread_cond_destroy(&q->not_empty);
-    pthread_mutex_destroy(&q->lock);
+    sem_destroy(&q->empty);
+    sem_destroy(&q->full);
+    sem_destroy(&q->mutex);
 
     free(q);
 }
@@ -95,18 +102,16 @@ int queue_add(queue_t* q, int val)
     new->val = val;
     new->next = NULL;
 
-    pthread_mutex_lock(&q->lock);
-
+    sem_wait(&q->mutex);
     q->add_attempts++;
+    sem_post(&q->mutex);
 
-    assert(q->count <= q->max_count);
+    // Ждём свободное место
+    sem_wait(&q->empty);
 
-    if (q->count == q->max_count)
-    {
-        pthread_mutex_unlock(&q->lock);
-        free(new);
-        return 0;
-    }
+    sem_wait(&q->mutex);
+
+    assert(q->count < q->max_count);
 
     if (!q->first)
         q->first = q->last = new;
@@ -119,25 +124,24 @@ int queue_add(queue_t* q, int val)
     q->count++;
     q->add_count++;
 
-    pthread_cond_signal(&q->not_empty);
-
-    pthread_mutex_unlock(&q->lock);
+    sem_post(&q->mutex);
+    sem_post(&q->full);
 
     return 1;
 }
 
 int queue_get(queue_t* q, int* val)
 {
-    pthread_mutex_lock(&q->lock);
-
+    sem_wait(&q->mutex);
     q->get_attempts++;
+    sem_post(&q->mutex);
 
-    assert(q->count >= 0);
+    // Ждём появления элемента
+    sem_wait(&q->full);
 
-    while (q->count == 0)
-    {
-        pthread_cond_wait(&q->not_empty, &q->lock);
-    }
+    sem_wait(&q->mutex);
+
+    assert(q->count > 0);
 
     qnode_t* tmp = q->first;
 
@@ -150,7 +154,8 @@ int queue_get(queue_t* q, int* val)
     q->count--;
     q->get_count++;
 
-    pthread_mutex_unlock(&q->lock);
+    sem_post(&q->mutex);
+    sem_post(&q->empty);
 
     free(tmp);
 
@@ -159,11 +164,11 @@ int queue_get(queue_t* q, int* val)
 
 void queue_print_stats(queue_t* q)
 {
-    pthread_mutex_lock(&q->lock);
+    sem_wait(&q->mutex);
 
     printf("queue stats: current size %d; attempts: (%ld %ld %ld); counts (%ld %ld %ld)\n",
            q->count,
            q->add_attempts, q->get_attempts, q->add_attempts - q->get_attempts,
            q->add_count, q->get_count, q->add_count - q->get_count);
-    pthread_mutex_unlock(&q->lock);
+    sem_post(&q->mutex);
 }
