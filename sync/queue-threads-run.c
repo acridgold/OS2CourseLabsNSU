@@ -105,7 +105,7 @@ void* writer(void* arg)
 
         if (delay_every > 0 && i % delay_every == 0)
         {
-            // usleep(1);
+            usleep(1);
         }
     }
 
