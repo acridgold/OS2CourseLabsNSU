@@ -1,28 +1,32 @@
 #include "proxy.h"
 
-CacheEntry *cache = NULL;
+CacheEntry* cache = NULL;
 pthread_mutex_t cache_mutex = PTHREAD_MUTEX_INITIALIZER;
 
-CacheEntry *cache_get_or_create(const char *key, int *created)
+CacheEntry* cache_get_or_create(const char* key, int* created)
 {
     pthread_mutex_lock(&cache_mutex);
 
-    for (CacheEntry *p = cache; p; p = p->next) {
-        if (strcmp(p->key, key) == 0) {
+    for (CacheEntry* p = cache; p; p = p->next)
+    {
+        if (strcmp(p->key, key) == 0)
+        {
             *created = 0;
             pthread_mutex_unlock(&cache_mutex);
             return p;
         }
     }
 
-    CacheEntry *p = calloc(1, sizeof(*p));
-    if (!p) {
+    CacheEntry* p = calloc(1, sizeof(*p));
+    if (!p)
+    {
         pthread_mutex_unlock(&cache_mutex);
         return NULL;
     }
 
     p->key = strdup(key);
-    if (!p->key) {
+    if (!p->key)
+    {
         free(p);
         pthread_mutex_unlock(&cache_mutex);
         return NULL;
@@ -39,19 +43,21 @@ CacheEntry *cache_get_or_create(const char *key, int *created)
     return p;
 }
 
-void cache_append(CacheEntry *entry, const void *data, size_t size)
+void cache_append(CacheEntry* entry, const void* data, size_t size)
 {
     pthread_mutex_lock(&cache_mutex);
 
-    if (entry->size + size > entry->capacity) {
+    if (entry->size + size > entry->capacity)
+    {
         size_t capacity = entry->capacity ? entry->capacity * 2 : 8192;
 
         while (capacity < entry->size + size)
             capacity *= 2;
 
-        unsigned char *tmp = realloc(entry->data, capacity);
+        unsigned char* tmp = realloc(entry->data, capacity);
 
-        if (!tmp) {
+        if (!tmp)
+        {
             entry->failed = 1;
             entry->done = 1;
             pthread_cond_broadcast(&entry->changed);
@@ -70,7 +76,7 @@ void cache_append(CacheEntry *entry, const void *data, size_t size)
     pthread_mutex_unlock(&cache_mutex);
 }
 
-void cache_finish(CacheEntry *entry, int failed)
+void cache_finish(CacheEntry* entry, int failed)
 {
     pthread_mutex_lock(&cache_mutex);
 
@@ -82,12 +88,12 @@ void cache_finish(CacheEntry *entry, int failed)
 }
 
 int cache_copy_next(
-    CacheEntry *entry,
-    size_t *offset,
-    unsigned char **copy,
-    size_t *copy_size,
-    int *done,
-    int *failed)
+    CacheEntry* entry,
+    size_t* offset,
+    unsigned char** copy,
+    size_t* copy_size,
+    int* done,
+    int* failed)
 {
     pthread_mutex_lock(&cache_mutex);
 
@@ -97,10 +103,12 @@ int cache_copy_next(
     *copy_size = entry->size - *offset;
     *copy = NULL;
 
-    if (*copy_size > 0) {
+    if (*copy_size > 0)
+    {
         *copy = malloc(*copy_size);
 
-        if (!*copy) {
+        if (!*copy)
+        {
             pthread_mutex_unlock(&cache_mutex);
             return -1;
         }

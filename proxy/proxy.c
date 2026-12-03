@@ -78,7 +78,7 @@ static void* download(void* arg)
     CacheEntry* entry = d->entry;
 
     printf(BLUE_BRACKET"[ORIGIN]"NOCOLOR" Подключаюсь к %s:%s\n",
-       d->url.host, d->url.port);
+           d->url.host, d->url.port);
     fflush(stdout);
 
     int origin = connect_origin(d->url.host, d->url.port);
@@ -90,7 +90,7 @@ static void* download(void* arg)
     }
 
     printf(BLUE_BRACKET"[ORIGIN]"NOCOLOR" Соединение установлено: %s:%s\n",
-       d->url.host, d->url.port);
+           d->url.host, d->url.port);
     fflush(stdout);
 
     char request[9000];
@@ -126,7 +126,7 @@ static void error_response(int fd, const char* status, const char* message)
     send_all(fd, buf, (size_t)n);
 }
 
-static void get_client_address(int fd, char *result, size_t size)
+static void get_client_address(int fd, char* result, size_t size)
 {
     struct sockaddr_storage addr;
     socklen_t addr_len = sizeof(addr);
@@ -134,15 +134,18 @@ static void get_client_address(int fd, char *result, size_t size)
     char ip[INET6_ADDRSTRLEN];
     char port[16];
 
-    if (getpeername(fd, (struct sockaddr *)&addr, &addr_len) == 0 &&
-        getnameinfo((struct sockaddr *)&addr, addr_len,
+    if (getpeername(fd, (struct sockaddr*)&addr, &addr_len) == 0 &&
+        getnameinfo((struct sockaddr*)&addr, addr_len,
                     ip, sizeof(ip),
                     port, sizeof(port),
-                    NI_NUMERICHOST | NI_NUMERICSERV) == 0) {
+                    NI_NUMERICHOST | NI_NUMERICSERV) == 0)
+    {
         snprintf(result, size, "%s:%s", ip, port);
-                    } else {
-                        snprintf(result, size, "неизвестный адрес");
-                    }
+    }
+    else
+    {
+        snprintf(result, size, "неизвестный адрес");
+    }
 }
 
 void* handle_client(void* arg)
@@ -198,9 +201,9 @@ void* handle_client(void* arg)
     }
 
     printf(BLUE_BRACKET"[ORIGIN]"NOCOLOR" Для %s беру %s из кэша: %s\n",
-       client_address,
-       url.host,
-       created ? RED"новый запрос - загружаю"NOCOLOR : GREEN"нашел"NOCOLOR);
+           client_address,
+           url.host,
+           created ? RED"новый запрос - загружаю"NOCOLOR : GREEN"нашел"NOCOLOR);
 
     fflush(stdout);
 
