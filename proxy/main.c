@@ -43,7 +43,7 @@ int main(int argc, char** argv)
             perror("accept");
             continue;
         }
-        int* arg = malloc(sizeof(*arg));
+        int* arg = malloc(sizeof(int));
         if (!arg)
         {
             close(client);
