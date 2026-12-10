@@ -1,201 +1,158 @@
 #define _GNU_SOURCE
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
 #include <pthread.h>
+#include <assert.h>
 
 #include "queue.h"
 
-long iters[3];
-long swaps[3];
-
-static Node* node_new(const char* str)
+void* qmonitor(void* arg)
 {
-    Node* n = malloc(sizeof(Node));
-    if (!n)
+    queue_t* q = (queue_t*)arg;
+
+    printf("qmonitor: [%d %d %d]\n", getpid(), getppid(), gettid());
+
+    while (1)
     {
-        printf("malloc failed\n");
-        abort();
+        queue_print_stats(q);
+        sleep(1);
     }
-    strcpy(n->value, str);
-    n->next = NULL;
-    if (SYNC_INIT(&n->sync) != 0)
-    {
-        printf("sync init failed\n");
-        abort();
-    }
-    return n;
+
+    return NULL;
 }
 
-Storage* storage_init(int len)
+queue_t* queue_init(int max_count)
 {
-    Storage* s = malloc(sizeof(Storage));
-    s->first = node_new("");
-    Node* last = s->first;
+    int err;
 
-    for (int i = 0; i < len; i++)
+    queue_t* q = malloc(sizeof(queue_t));
+    if (!q)
     {
-        char buf[100];
-        int l = 1 + rand() % 99;
-        memset(buf, 'a', l);
-        buf[l] = '\0';
-        last->next = node_new(buf);
-        last = last->next;
+        printf("Cannot allocate memory for a queue\n");
+        abort();
     }
-    return s;
+
+    q->first = NULL;
+    q->last = NULL;
+    q->max_count = max_count;
+    q->count = 0;
+
+    q->add_attempts = q->get_attempts = 0;
+    q->add_count = q->get_count = 0;
+
+    my_spinlock_init(&q->lock);
+
+    err = pthread_create(&q->qmonitor_tid, NULL, qmonitor, q);
+    if (err)
+    {
+        printf("queue_init: pthread_create() failed: %s\n", strerror(err));
+        abort();
+    }
+
+    return q;
 }
 
-static long count_pairs(Storage* s, int mode)
+void queue_destroy(queue_t* q)
 {
-    long cnt = 0;
+    if (!q)
+        return;
 
-    Node* cur = s->first;
-    LOCK_R(&cur->sync);
-    Node* nxt = cur->next;
-    if (!nxt)
+    pthread_cancel(q->qmonitor_tid);
+    pthread_join(q->qmonitor_tid, NULL);
+
+    qnode_t* current = q->first;
+
+    while (current)
     {
-        UNLOCK(&cur->sync);
+        qnode_t* next = current->next;
+        free(current);
+        current = next;
+    }
+
+    my_spinlock_destroy(&q->lock);
+
+    free(q);
+}
+
+int queue_add(queue_t* q, int val)
+{
+    qnode_t* new = malloc(sizeof(qnode_t));
+    if (!new)
+    {
+        printf("Cannot allocate memory for new node\n");
+        abort();
+    }
+
+    new->val = val;
+    new->next = NULL;
+
+    my_spinlock_lock(&q->lock);
+
+    q->add_attempts++;
+
+    assert(q->count <= q->max_count);
+
+    if (q->count == q->max_count)
+    {
+        my_spinlock_unlock(&q->lock);
+        free(new);
         return 0;
     }
-    LOCK_R(&nxt->sync);
-    UNLOCK(&cur->sync);
-    cur = nxt;
 
-    while (1)
+    if (!q->first)
+        q->first = q->last = new;
+    else
     {
-        nxt = cur->next;
-        if (!nxt)
-            break;
-        LOCK_R(&nxt->sync);
-
-        size_t a = strlen(cur->value);
-        size_t b = strlen(nxt->value);
-
-        switch (mode)
-        {
-        case 0:
-            if (a < b)
-                cnt++;
-            break;
-
-        case 1:
-            if (a > b)
-                cnt++;
-            break;
-
-        case 2:
-            if (a == b)
-                cnt++;
-            break;
-
-        default:
-            fprintf(stderr, "Error: invalid count_pairs mode %d\n", mode);
-            abort();
-        }
-
-        UNLOCK(&cur->sync);
-        cur = nxt;
+        q->last->next = new;
+        q->last = new;
     }
-    UNLOCK(&cur->sync);
-    return cnt;
+
+    q->count++;
+    q->add_count++;
+
+    my_spinlock_unlock(&q->lock);
+
+    return 1;
 }
 
-static void swap_pass(Storage* s, unsigned int* seed, long* counter)
+int queue_get(queue_t* q, int* val)
 {
-    Node* prev = s->first;
-    LOCK_W(&prev->sync);
-    Node* a = prev->next;
-    if (!a)
+    my_spinlock_lock(&q->lock);
+
+    q->get_attempts++;
+
+    assert(q->count >= 0);
+
+    if (q->count == 0)
     {
-        UNLOCK(&prev->sync);
-        return;
+        my_spinlock_unlock(&q->lock);
+        return 0;
     }
-    LOCK_W(&a->sync);
 
-    while (1)
-    {
-        Node* b = a->next;
-        if (!b)
-            break;
-        LOCK_W(&b->sync);
+    qnode_t* tmp = q->first;
 
-        if (rand_r(seed) % 2)
-        {
-            prev->next = b;
-            a->next = b->next;
-            b->next = a;
-            (*counter)++;
+    *val = tmp->val;
+    q->first = tmp->next;
 
-            UNLOCK(&prev->sync);
-            prev = b; // следующая нода должна быть А
-        }
-        else
-        {
-            UNLOCK(&prev->sync);
-            prev = a;
-            a = b;
-        }
-    }
-    UNLOCK(&prev->sync);
-    UNLOCK(&a->sync);
+    if (!q->first)
+        q->last = NULL;
+
+    q->count--;
+    q->get_count++;
+
+    my_spinlock_unlock(&q->lock);
+
+    free(tmp);
+
+    return 1;
 }
 
-typedef struct
+void queue_print_stats(queue_t* q)
 {
-    Storage* s;
-    int id;
-} targ_t;
+    my_spinlock_lock(&q->lock);
 
-static void* scanner(void* arg)
-{
-    targ_t* t = arg;
-    while (1)
-    {
-        count_pairs(t->s, t->id);
-        iters[t->id]++;
-    }
-    return NULL;
-}
+    printf("queue stats: current size %d; attempts: (%ld %ld %ld); counts (%ld %ld %ld)\n",
+           q->count,
+           q->add_attempts, q->get_attempts, q->add_attempts - q->get_attempts,
+           q->add_count, q->get_count, q->add_count - q->get_count);
 
-static void* swapper(void* arg)
-{
-    targ_t* t = arg;
-    unsigned int seed = 12345 + t->id;
-    while (1)
-        swap_pass(t->s, &seed, &swaps[t->id]);
-    return NULL;
-}
-
-void start_threads(Storage* s)
-{
-    pthread_t tid;
-    for (int i = 0; i < 3; i++)
-    {
-        targ_t* a = malloc(sizeof(targ_t));
-        a->s = s;
-        a->id = i;
-        pthread_create(&tid, NULL, scanner, a);
-
-        targ_t* b = malloc(sizeof(targ_t));
-        b->s = s;
-        b->id = i;
-        pthread_create(&tid, NULL, swapper, b);
-    }
-}
-
-int storage_check(Storage* s)
-{
-    int cnt = 0;
-    Node* cur = s->first;
-    LOCK_R(&cur->sync);
-    while (cur->next)
-    {
-        Node* nxt = cur->next;
-        LOCK_R(&nxt->sync);
-        UNLOCK(&cur->sync);
-        cur = nxt;
-        cnt++;
-    }
-    UNLOCK(&cur->sync);
-    return cnt;
+    my_spinlock_unlock(&q->lock);
 }
