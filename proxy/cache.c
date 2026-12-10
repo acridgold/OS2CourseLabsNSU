@@ -7,40 +7,40 @@ CacheEntry* cache_get_or_create(const char* key, int* created)
 {
     pthread_mutex_lock(&cache_mutex);
 
-    for (CacheEntry* p = cache; p; p = p->next)
+    for (CacheEntry* cur_node = cache; cur_node; cur_node = cur_node->next)
     {
-        if (strcmp(p->key, key) == 0)
+        if (strcmp(cur_node->key, key) == 0)
         {
             *created = 0;
             pthread_mutex_unlock(&cache_mutex);
-            return p;
+            return cur_node;
         }
     }
 
-    CacheEntry* p = calloc(1, sizeof(*p));
-    if (!p)
+    CacheEntry* cur_node = calloc(1, sizeof(*cur_node));
+    if (!cur_node)
     {
         pthread_mutex_unlock(&cache_mutex);
         return NULL;
     }
 
-    p->key = strdup(key);
-    if (!p->key)
+    cur_node->key = strdup(key);
+    if (!cur_node->key)
     {
-        free(p);
+        free(cur_node);
         pthread_mutex_unlock(&cache_mutex);
         return NULL;
     }
 
-    pthread_cond_init(&p->changed, NULL);
+    pthread_cond_init(&cur_node->changed, NULL);
 
-    p->next = cache;
-    cache = p;
+    cur_node->next = cache;
+    cache = cur_node;
 
     *created = 1;
 
     pthread_mutex_unlock(&cache_mutex);
-    return p;
+    return cur_node;
 }
 
 void cache_append(CacheEntry* entry, const void* data, size_t size)

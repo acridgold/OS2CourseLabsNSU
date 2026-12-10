@@ -19,15 +19,11 @@ typedef struct CacheEntry
 {
     char* key;
     unsigned char* data;
-
     size_t size;
     size_t capacity;
-
     int done;
     int failed;
-
     pthread_cond_t changed;
-
     struct CacheEntry* next;
 } CacheEntry;
 

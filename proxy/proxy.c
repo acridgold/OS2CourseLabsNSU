@@ -33,7 +33,8 @@ static int send_all(int fd, const char* data, size_t size)
 static int parse_url(const char* s, Url* u)
 {
     if (strncmp(s, "http://", 7)) return -1;
-    const char *host = s + 7, *slash = strchr(host, '/');
+    const char* host = s + 7;
+    const char* slash = strchr(host, '/');
     const char* end = slash ? slash : host + strlen(host);
     const char* colon = memchr(host, ':', (size_t)(end - host));
     size_t n = (size_t)((colon ? colon : end) - host);
@@ -161,6 +162,8 @@ void* handle_client(void* arg)
 
     char req[16384] = {0};
     size_t used = 0;
+
+    // Получаем заголовки
     while (used < sizeof(req) - 1)
     {
         ssize_t n = recv(client, req + used, sizeof(req) - 1 - used, 0);
@@ -191,6 +194,7 @@ void* handle_client(void* arg)
         return NULL;
     }
 
+    // Проверяем есть ли запись
     int created;
     CacheEntry* entry = cache_get_or_create(target, &created);
     if (!entry)
@@ -207,10 +211,12 @@ void* handle_client(void* arg)
 
     fflush(stdout);
 
+    // Скачиваем страницу на нашу пустую запись
     if (created)
     {
         Download* d = malloc(sizeof(*d));
-        if (!d) cache_finish(entry, 1);
+        if (!d)
+            cache_finish(entry, 1);
         else
         {
             d->entry = entry;
@@ -228,19 +234,20 @@ void* handle_client(void* arg)
 
     size_t position = 0;
 
-    for (;;)
+    while (1)
     {
         unsigned char* part = NULL;
         size_t count = 0;
         int done = 0;
         int failed = 0;
 
-        if (cache_copy_next(entry, &position,
-                            &part, &count, &done, &failed) < 0)
+        // Собираем страницы из кэша по частям
+        if (cache_copy_next(entry, &position, &part, &count, &done, &failed) < 0)
         {
             break;
         }
 
+        // Отправляем клиенту
         if (count > 0 && send_all(client, (char*)part, count) < 0)
         {
             free(part);
