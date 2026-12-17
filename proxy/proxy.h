@@ -45,7 +45,4 @@ void cache_append(CacheEntry* entry, const void* data, size_t size);
 
 void cache_finish(CacheEntry* entry, int failed);
 
-
-int connect_to_host(const char* host, const char* port);
-
 void* handle_client(void* arg);
