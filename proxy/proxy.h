@@ -20,10 +20,13 @@ typedef struct CacheEntry
     char* key;
     unsigned char* data;
     size_t size;
+    pthread_rwlock_t rwlock;
     struct CacheEntry* next;
 } CacheEntry;
 
-const CacheEntry* cache_get(const char* key);
+// Возвращает 1 при попадании, 0 при промахе, -1 при ошибке выделения памяти.
+int cache_get(const char* key, unsigned char** data, size_t* size);
+
 void cache_put(const char* key, const void* data, size_t size);
 
 void* handle_client(void* arg);

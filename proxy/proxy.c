@@ -217,21 +217,29 @@ void* handle_client(void* arg)
            client_address, url.host);
     fflush(stdout);
 
-    const CacheEntry* entry = cache_get(target);
-    if (entry)
+    unsigned char* data = NULL;
+    size_t size = 0;
+    int found = cache_get(target, &data, &size);
+
+    if (found < 0)
+    {
+        error_response(client, "500 Internal Server Error", "Cache allocation failed");
+        close(client);
+        return NULL;
+    }
+
+    if (found)
     {
         printf(GREEN"нашел"NOCOLOR"\n");
         fflush(stdout);
-        send_all(client, (const char*)entry->data, entry->size);
+        send_all(client, (const char*)data, size);
+        free(data);
         close(client);
         return NULL;
     }
 
     printf(RED"новый запрос - загружаю"NOCOLOR"\n");
     fflush(stdout);
-
-    unsigned char* data = NULL;
-    size_t size = 0;
 
     if (download(&url, &data, &size) < 0)
     {
