@@ -12,12 +12,6 @@ typedef struct
     char host[256], port[16], path[8192];
 } Url;
 
-typedef struct
-{
-    CacheEntry* entry;
-    Url url;
-} Download;
-
 static int send_all(int fd, const char* data, size_t size)
 {
     while (size)
@@ -73,48 +67,73 @@ static int connect_origin(const char* host, const char* port)
     return fd;
 }
 
-static void* download(void* arg)
+static int download(const Url* url, unsigned char** out_data, size_t* out_size)
 {
-    Download* d = arg;
-    CacheEntry* entry = d->entry;
-
     printf(BLUE_BRACKET"[ORIGIN]"NOCOLOR" Подключаюсь к %s:%s\n",
-           d->url.host, d->url.port);
+           url->host, url->port);
     fflush(stdout);
 
-    int origin = connect_origin(d->url.host, d->url.port);
-    if (origin < 0)
-    {
-        cache_finish(entry, 1);
-        free(d);
-        return NULL;
-    }
+    int origin = connect_origin(url->host, url->port);
+    if (origin < 0) return -1;
 
     printf(BLUE_BRACKET"[ORIGIN]"NOCOLOR" Соединение установлено: %s:%s\n",
-           d->url.host, d->url.port);
+           url->host, url->port);
     fflush(stdout);
 
     char request[9000];
     int n = snprintf(request, sizeof(request),
                      "GET %s HTTP/1.0\r\nHost: %s\r\nConnection: close\r\n\r\n",
-                     d->url.path, d->url.host);
-    if (send_all(origin, request, (size_t)n) < 0)
+                     url->path, url->host);
+    if (n < 0 || send_all(origin, request, (size_t)n) < 0)
     {
         close(origin);
-        cache_finish(entry, 1);
-        free(d);
-        return NULL;
+        return -1;
+    }
+
+    size_t capacity = 8192;
+    size_t size = 0;
+    unsigned char* data = malloc(capacity);
+    if (!data)
+    {
+        close(origin);
+        return -1;
     }
 
     char buffer[8192];
     ssize_t got;
     while ((got = recv(origin, buffer, sizeof(buffer), 0)) > 0)
-        cache_append(entry, buffer, (size_t)got);
+    {
+        size_t need = size + (size_t)got;
+        if (need > capacity)
+        {
+            while (capacity < need)
+                capacity *= 2;
+
+            unsigned char* tmp = realloc(data, capacity);
+            if (!tmp)
+            {
+                free(data);
+                close(origin);
+                return -1;
+            }
+            data = tmp;
+        }
+
+        memcpy(data + size, buffer, (size_t)got);
+        size += (size_t)got;
+    }
 
     close(origin);
-    cache_finish(entry, got < 0);
-    free(d);
-    return NULL;
+
+    if (got < 0)
+    {
+        free(data);
+        return -1;
+    }
+
+    *out_data = data;
+    *out_size = size;
+    return 0;
 }
 
 static void error_response(int fd, const char* status, const char* message)
@@ -194,73 +213,36 @@ void* handle_client(void* arg)
         return NULL;
     }
 
-    // Проверяем есть ли запись
-    int created;
-    CacheEntry* entry = cache_get_or_create(target, &created);
-    if (!entry)
+    printf(BLUE_BRACKET"[ORIGIN]"NOCOLOR" Для %s беру %s из кэша: ",
+           client_address, url.host);
+    fflush(stdout);
+
+    const CacheEntry* entry = cache_get(target);
+    if (entry)
     {
-        error_response(client, "500 Internal Server Error", "CacheEntry allocation failed");
+        printf(GREEN"нашел"NOCOLOR"\n");
+        fflush(stdout);
+        send_all(client, (const char*)entry->data, entry->size);
         close(client);
         return NULL;
     }
 
-    printf(BLUE_BRACKET"[ORIGIN]"NOCOLOR" Для %s беру %s из кэша: %s\n",
-           client_address,
-           url.host,
-           created ? RED"новый запрос - загружаю"NOCOLOR : GREEN"нашел"NOCOLOR);
-
+    printf(RED"новый запрос - загружаю"NOCOLOR"\n");
     fflush(stdout);
 
-    // Скачиваем страницу на нашу пустую запись
-    if (created)
+    unsigned char* data = NULL;
+    size_t size = 0;
+
+    if (download(&url, &data, &size) < 0)
     {
-        Download* d = malloc(sizeof(*d));
-        if (!d)
-            cache_finish(entry, 1);
-        else
-        {
-            d->entry = entry;
-            d->url = url;
-            pthread_t thread;
-            if (pthread_create(&thread, NULL, download, d) == 0)
-                pthread_detach(thread);
-            else
-            {
-                free(d);
-                cache_finish(entry, 1);
-            }
-        }
+        error_response(client, "502 Bad Gateway", "Failed to download from origin");
+        close(client);
+        return NULL;
     }
 
-    size_t position = 0;
-
-    while (1)
-    {
-        unsigned char* part = NULL;
-        size_t count = 0;
-        int done = 0;
-        int failed = 0;
-
-        // Собираем страницы из кэша по частям
-        if (cache_copy_next(entry, &position, &part, &count, &done, &failed) < 0)
-        {
-            break;
-        }
-
-        // Отправляем клиенту
-        if (count > 0 && send_all(client, (char*)part, count) < 0)
-        {
-            free(part);
-            break;
-        }
-
-        free(part);
-
-        if (done)
-        {
-            break;
-        }
-    }
+    cache_put(target, data, size);
+    send_all(client, (const char*)data, size);
+    free(data);
 
     close(client);
     return NULL;
