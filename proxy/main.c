@@ -1,9 +1,30 @@
 #include "proxy.h"
 
+static int parse_listen_port(int argc, char** argv, int* port)
+{
+    if (argc > 2)
+        return -1;
+    if (argc == 1)
+    {
+        *port = 80;
+        return 0;
+    }
+
+    if (!argv[1][0] || strspn(argv[1], "0123456789") != strlen(argv[1]))
+        return -1;
+    errno = 0;
+    char* end = NULL;
+    long parsed = strtol(argv[1], &end, 10);
+    if (errno || !end || *end || parsed < 1 || parsed > 65535)
+        return -1;
+    *port = (int)parsed;
+    return 0;
+}
+
 int main(int argc, char** argv)
 {
-    int port = argc > 1 ? atoi(argv[1]) : 80;
-    if (port < 1 || port > 65535)
+    int port;
+    if (parse_listen_port(argc, argv, &port) != 0)
     {
         fprintf(stderr, "Usage: %s [port]\n", argv[0]);
         return 1;
@@ -22,7 +43,7 @@ int main(int argc, char** argv)
 
     struct sockaddr_in addr = {0};
     addr.sin_family = AF_INET;
-    addr.sin_addr.s_addr = htonl(INADDR_ANY);
+    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
     addr.sin_port = htons((unsigned short)port);
 
     if (bind(server, (struct sockaddr*)&addr, sizeof(addr)) < 0 ||
