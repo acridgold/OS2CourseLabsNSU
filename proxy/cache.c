@@ -1,98 +1,134 @@
 #include "proxy.h"
 
-static CacheEntry* cache = NULL;
-static pthread_mutex_t cache_mutex = PTHREAD_MUTEX_INITIALIZER;
+CacheEntry* cache = NULL;
+pthread_mutex_t cache_mutex = PTHREAD_MUTEX_INITIALIZER;
 
-int cache_get(const char* key, unsigned char** data, size_t* size)
+CacheEntry* cache_get_or_create(const char* key, int* created)
 {
     pthread_mutex_lock(&cache_mutex);
 
-    CacheEntry* cur = cache;
-    while (cur && strcmp(cur->key, key) != 0)
-        cur = cur->next;
+    for (CacheEntry* cur_node = cache; cur_node; cur_node = cur_node->next)
+    {
+        if (strcmp(cur_node->key, key) == 0)
+        {
+            *created = 0;
+            pthread_mutex_unlock(&cache_mutex);
+            return cur_node;
+        }
+    }
 
-    if (!cur)
+    CacheEntry* cur_node = calloc(1, sizeof(*cur_node));
+    if (!cur_node)
     {
         pthread_mutex_unlock(&cache_mutex);
-        return 0;
+        return NULL;
     }
 
-    pthread_rwlock_rdlock(&cur->rwlock);
-    pthread_mutex_unlock(&cache_mutex);
-
-    unsigned char* copy = NULL;
-    if (cur->size > 0)
+    cur_node->key = strdup(key);
+    if (!cur_node->key)
     {
-        copy = malloc(cur->size);
-        if (!copy)
-        {
-            pthread_rwlock_unlock(&cur->rwlock);
-            return -1;
-        }
-        memcpy(copy, cur->data, cur->size);
+        free(cur_node);
+        pthread_mutex_unlock(&cache_mutex);
+        return NULL;
     }
 
-    *data = copy;
-    *size = cur->size;
+    pthread_cond_init(&cur_node->changed, NULL);
 
-    pthread_rwlock_unlock(&cur->rwlock);
-    return 1;
+    cur_node->next = cache;
+    cache = cur_node;
+
+    *created = 1;
+
+    pthread_mutex_unlock(&cache_mutex);
+    return cur_node;
 }
 
-void cache_put(const char* key, const void* data, size_t size)
+void cache_append(CacheEntry* entry, const void* data, size_t size)
 {
-    CacheEntry* entry = calloc(1, sizeof(*entry));
-    if (!entry)
-        return;
-
-    entry->key = strdup(key);
-    if (size > 0)
-        entry->data = malloc(size);
-
-    if (!entry->key || (size > 0 && !entry->data))
-    {
-        free(entry->key);
-        free(entry->data);
-        free(entry);
-        return;
-    }
-
-    if (size > 0)
-        memcpy(entry->data, data, size);
-
-    entry->size = size;
-    if (pthread_rwlock_init(&entry->rwlock, NULL) != 0)
-    {
-        free(entry->key);
-        free(entry->data);
-        free(entry);
-        return;
-    }
-
     pthread_mutex_lock(&cache_mutex);
 
-    CacheEntry* cur = cache;
-    while (cur && strcmp(cur->key, key) != 0)
-        cur = cur->next;
-
-    if (cur)
+    if (entry->size + size > entry->capacity)
     {
-        pthread_rwlock_wrlock(&cur->rwlock);
-        unsigned char* old_data = cur->data;
-        cur->data = entry->data;
-        cur->size = entry->size;
-        pthread_rwlock_unlock(&cur->rwlock);
+        size_t capacity = entry->capacity ? entry->capacity * 2 : 8192;
 
-        pthread_mutex_unlock(&cache_mutex);
+        while (capacity < entry->size + size)
+            capacity *= 2;
 
-        free(old_data);
-        free(entry->key);
-        free(entry);
-        return;
+        unsigned char* tmp = realloc(entry->data, capacity);
+
+        if (!tmp)
+        {
+            entry->failed = 1;
+            entry->done = 1;
+            pthread_cond_broadcast(&entry->changed);
+            pthread_mutex_unlock(&cache_mutex);
+            return;
+        }
+
+        entry->data = tmp;
+        entry->capacity = capacity;
     }
 
-    entry->next = cache;
-    cache = entry;
+    memcpy(entry->data + entry->size, data, size);
+    entry->size += size;
+
+    pthread_cond_broadcast(&entry->changed);
+    pthread_mutex_unlock(&cache_mutex);
+}
+
+void cache_finish(CacheEntry* entry, int failed)
+{
+    pthread_mutex_lock(&cache_mutex);
+
+    entry->failed |= failed;
+    entry->done = 1;
+
+    if (entry->failed)
+    {
+        CacheEntry** link = &cache;
+        while (*link && *link != entry)
+            link = &(*link)->next;
+        if (*link == entry)
+            *link = entry->next;
+    }
+
+    pthread_cond_broadcast(&entry->changed);
+    pthread_mutex_unlock(&cache_mutex);
+}
+
+int cache_copy_next(
+    CacheEntry* entry,
+    size_t* offset,
+    unsigned char** copy,
+    size_t* copy_size,
+    int* done,
+    int* failed)
+{
+    pthread_mutex_lock(&cache_mutex);
+
+    while (*offset == entry->size && !entry->done)
+        pthread_cond_wait(&entry->changed, &cache_mutex);
+
+    *copy_size = entry->size - *offset;
+    *copy = NULL;
+
+    if (*copy_size > 0)
+    {
+        *copy = malloc(*copy_size);
+
+        if (!*copy)
+        {
+            pthread_mutex_unlock(&cache_mutex);
+            return -1;
+        }
+
+        memcpy(*copy, entry->data + *offset, *copy_size);
+        *offset += *copy_size;
+    }
+
+    *done = entry->done;
+    *failed = entry->failed;
 
     pthread_mutex_unlock(&cache_mutex);
+    return 0;
 }

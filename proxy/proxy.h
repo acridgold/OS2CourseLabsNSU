@@ -8,6 +8,7 @@
 #include <errno.h>
 #include <pthread.h>
 #include <signal.h>
+#include <stdint.h>
 #include <sys/socket.h>
 #include <sys/types.h>
 #include <netdb.h>
@@ -20,13 +21,25 @@ typedef struct CacheEntry
     char* key;
     unsigned char* data;
     size_t size;
-    pthread_rwlock_t rwlock;
+    size_t capacity;
+    int done;
+    int failed;
+    pthread_cond_t changed;
     struct CacheEntry* next;
 } CacheEntry;
 
-// Возвращает 1 при попадании, 0 при промахе, -1 при ошибке выделения памяти.
-int cache_get(const char* key, unsigned char** data, size_t* size);
+CacheEntry* cache_get_or_create(const char* key, int* created);
 
-void cache_put(const char* key, const void* data, size_t size);
+void cache_append(CacheEntry* entry, const void* data, size_t size);
+
+void cache_finish(CacheEntry* entry, int failed);
+
+int cache_copy_next(
+    CacheEntry* entry,
+    size_t* offset,
+    unsigned char** copy,
+    size_t* copy_size,
+    int* done,
+    int* failed);
 
 void* handle_client(void* arg);
