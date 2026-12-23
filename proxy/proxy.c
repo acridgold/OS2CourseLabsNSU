@@ -67,6 +67,37 @@ static int connect_origin(const char* host, const char* port)
     return fd;
 }
 
+static int parse_content_length(const char* headers, size_t len, size_t* content_length)
+{
+    const char* p = strstr(headers, "\r\n");
+    if (!p) return 0;
+    p += 2;
+
+    while (p < headers + len)
+    {
+        const char* eol = strstr(p, "\r\n");
+        if (!eol || eol == p) return 0;
+
+        if (eol - p >= 15 && strncasecmp(p, "Content-Length:", 15) == 0)
+        {
+            const char* v = p + 15;
+            while (v < eol && (*v == ' ' || *v == '\t')) v++;
+            if (v == eol) return -1;
+
+            size_t value = 0;
+            for (; v < eol; v++)
+            {
+                if (*v < '0' || *v > '9') return -1;
+                value = value * 10 + (size_t)(*v - '0');
+            }
+            *content_length = value;
+            return 1;
+        }
+        p = eol + 2;
+    }
+    return 0;
+}
+
 static int download(const Url* url, CacheEntry* entry)
 {
     printf(BLUE_BRACKET"[ORIGIN]"NOCOLOR" Подключаюсь к %s:%s\n",
@@ -90,14 +121,108 @@ static int download(const Url* url, CacheEntry* entry)
         return -1;
     }
 
+    char headers[16384];
+    size_t headers_size = 0;
+    headers[0] = '\0';
+    size_t content_length = 0;
+    size_t header_len = 0;
+    size_t body_received = 0;
+    size_t total_received = 0;
+    int have_header = 0;
+    int has_content_length = 0;
+
     char buffer[8192];
     ssize_t got;
     while ((got = recv(origin, buffer, sizeof(buffer), 0)) > 0)
-        cache_append(entry, buffer, (size_t)got);
+    {
+        size_t chunk = (size_t)got;
+
+        if (!have_header)
+        {
+            if (headers_size + chunk >= sizeof(headers))
+            {
+                close(origin);
+                return -1;
+            }
+
+            memcpy(headers + headers_size, buffer, chunk);
+            headers_size += chunk;
+            headers[headers_size] = '\0';
+
+            char* sep = strstr(headers, "\r\n\r\n");
+            if (!sep)
+            {
+                total_received += chunk;
+                continue;
+            }
+
+            header_len = (size_t)(sep - headers) + 4;
+            int parsed = parse_content_length(headers, header_len, &content_length);
+            if (parsed < 0)
+            {
+                close(origin);
+                return -1;
+            }
+            has_content_length = parsed;
+            have_header = 1;
+
+            if (has_content_length)
+            {
+                if (content_length > MAX_CACHE_SIZE - header_len)
+                {
+                    close(origin);
+                    return -1;
+                }
+                cache_reserve(entry, header_len + content_length);
+            }
+            else
+            {
+                cache_reserve(entry, header_len + 8192);
+            }
+
+            cache_append(entry, headers, header_len);
+
+            size_t header_in_current = header_len > total_received
+                                           ? header_len - total_received
+                                           : 0;
+            size_t body_part = chunk - header_in_current;
+
+            if (body_part > 0)
+            {
+                if (has_content_length && body_part > content_length)
+                    body_part = content_length;
+                cache_append(entry, buffer + header_in_current, body_part);
+                body_received = body_part;
+            }
+
+            total_received += chunk;
+
+            if (has_content_length && body_received == content_length)
+                break;
+            continue;
+        }
+
+        size_t append_size = chunk;
+        if (has_content_length)
+        {
+            size_t remaining = content_length - body_received;
+            if (append_size > remaining)
+                append_size = remaining;
+            body_received += append_size;
+        }
+
+        cache_append(entry, buffer, append_size);
+        total_received += chunk;
+
+        if (has_content_length && body_received == content_length)
+            break;
+    }
 
     close(origin);
 
-    if (got < 0)
+    if (got < 0 || !have_header)
+        return -1;
+    if (has_content_length && body_received != content_length)
         return -1;
     return 0;
 }

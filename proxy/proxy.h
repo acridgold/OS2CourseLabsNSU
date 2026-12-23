@@ -15,6 +15,7 @@
 #include <arpa/inet.h>
 
 #define REQUEST_SIZE 16384
+#define MAX_CACHE_SIZE (10ULL * 1024ULL * 1024ULL * 1024ULL)
 
 typedef struct CacheEntry
 {
@@ -24,11 +25,13 @@ typedef struct CacheEntry
     size_t capacity;
     int done;
     int failed;
-    pthread_cond_t changed;
+    pthread_rwlock_t rwlock;
     struct CacheEntry* next;
 } CacheEntry;
 
 CacheEntry* cache_get_or_create(const char* key, int* created);
+
+void cache_reserve(CacheEntry* entry, size_t capacity);
 
 void cache_append(CacheEntry* entry, const void* data, size_t size);
 
