@@ -1,18 +1,18 @@
 #include "proxy.h"
 
 CacheEntry* cache = NULL;
-pthread_rwlock_t cache_lock = PTHREAD_RWLOCK_INITIALIZER;
+pthread_mutex_t cache_lock = PTHREAD_MUTEX_INITIALIZER;
 
 CacheEntry* cache_get_or_create(const char* key, int* created)
 {
-    pthread_rwlock_wrlock(&cache_lock);
+    pthread_mutex_lock(&cache_lock);
 
     for (CacheEntry* cur_node = cache; cur_node; cur_node = cur_node->next)
     {
         if (strcmp(cur_node->key, key) == 0)
         {
             *created = 0;
-            pthread_rwlock_unlock(&cache_lock);
+            pthread_mutex_unlock(&cache_lock);
             return cur_node;
         }
     }
@@ -20,7 +20,7 @@ CacheEntry* cache_get_or_create(const char* key, int* created)
     CacheEntry* cur_node = calloc(1, sizeof(*cur_node));
     if (!cur_node)
     {
-        pthread_rwlock_unlock(&cache_lock);
+        pthread_mutex_unlock(&cache_lock);
         return NULL;
     }
 
@@ -28,7 +28,7 @@ CacheEntry* cache_get_or_create(const char* key, int* created)
     if (!cur_node->key)
     {
         free(cur_node);
-        pthread_rwlock_unlock(&cache_lock);
+        pthread_mutex_unlock(&cache_lock);
         return NULL;
     }
 
@@ -36,7 +36,7 @@ CacheEntry* cache_get_or_create(const char* key, int* created)
     {
         free(cur_node->key);
         free(cur_node);
-        pthread_rwlock_unlock(&cache_lock);
+        pthread_mutex_unlock(&cache_lock);
         return NULL;
     }
 
@@ -45,7 +45,7 @@ CacheEntry* cache_get_or_create(const char* key, int* created)
 
     *created = 1;
 
-    pthread_rwlock_unlock(&cache_lock);
+    pthread_mutex_unlock(&cache_lock);
     return cur_node;
 }
 
@@ -133,13 +133,13 @@ void cache_finish(CacheEntry* entry, int failed)
 {
     if (failed)
     {
-        pthread_rwlock_wrlock(&cache_lock);
+        pthread_mutex_lock(&cache_lock);
         CacheEntry** link = &cache;
         while (*link && *link != entry)
             link = &(*link)->next;
         if (*link == entry)
             *link = entry->next;
-        pthread_rwlock_unlock(&cache_lock);
+        pthread_mutex_unlock(&cache_lock);
     }
 
     pthread_rwlock_wrlock(&entry->rwlock);
