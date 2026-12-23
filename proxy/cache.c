@@ -162,7 +162,8 @@ int cache_copy_next(
 
         if (*offset < entry->size || entry->done)
         {
-            *copy_size = entry->size - *offset;
+            size_t remaining = entry->size - *offset;
+            *copy_size = remaining < CACHE_CHUNK_SIZE ? remaining : CACHE_CHUNK_SIZE;
             *copy = NULL;
 
             if (*copy_size > 0)
@@ -179,7 +180,7 @@ int cache_copy_next(
                 *offset += *copy_size;
             }
 
-            *done = entry->done;
+            *done = entry->done && *offset >= entry->size;
             *failed = entry->failed;
 
             pthread_rwlock_unlock(&entry->rwlock);

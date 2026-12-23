@@ -15,6 +15,7 @@
 #include <arpa/inet.h>
 
 #define REQUEST_SIZE 16384
+#define CACHE_CHUNK_SIZE (64 * 1024)
 #define MAX_CACHE_SIZE (10ULL * 1024ULL * 1024ULL * 1024ULL)
 
 typedef struct CacheEntry
