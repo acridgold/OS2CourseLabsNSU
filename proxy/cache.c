@@ -156,7 +156,7 @@ int cache_copy_next(
     int* done,
     int* failed)
 {
-    for (;;)
+    while (1)
     {
         pthread_rwlock_rdlock(&entry->rwlock);
 
