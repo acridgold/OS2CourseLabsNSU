@@ -3,6 +3,12 @@
 CacheEntry* cache = NULL;
 pthread_mutex_t cache_lock = PTHREAD_MUTEX_INITIALIZER;
 
+static void cache_wake_waiters(CacheEntry* entry)
+{
+    for (CacheWaiter* w = entry->waiters; w; w = w->next)
+        sem_post(&w->sem);
+}
+
 CacheEntry* cache_get_or_create(const char* key, int* created)
 {
     pthread_mutex_lock(&cache_lock);
@@ -40,15 +46,6 @@ CacheEntry* cache_get_or_create(const char* key, int* created)
         return NULL;
     }
 
-    if (sem_init(&cur_node->sem, 0, 0) != 0)
-    {
-        pthread_rwlock_destroy(&cur_node->rwlock);
-        free(cur_node->key);
-        free(cur_node);
-        pthread_mutex_unlock(&cache_lock);
-        return NULL;
-    }
-
     cur_node->next = cache;
     cache = cur_node;
 
@@ -66,6 +63,7 @@ void cache_reserve(CacheEntry* entry, size_t capacity)
     {
         entry->failed = 1;
         entry->done = 1;
+        cache_wake_waiters(entry);
         pthread_rwlock_unlock(&entry->rwlock);
         return;
     }
@@ -80,6 +78,7 @@ void cache_reserve(CacheEntry* entry, size_t capacity)
         {
             entry->failed = 1;
             entry->done = 1;
+            cache_wake_waiters(entry);
             pthread_rwlock_unlock(&entry->rwlock);
             return;
         }
@@ -105,6 +104,7 @@ void cache_append(CacheEntry* entry, const void* data, size_t size)
     {
         entry->failed = 1;
         entry->done = 1;
+        cache_wake_waiters(entry);
         pthread_rwlock_unlock(&entry->rwlock);
         return;
     }
@@ -124,6 +124,7 @@ void cache_append(CacheEntry* entry, const void* data, size_t size)
         {
             entry->failed = 1;
             entry->done = 1;
+            cache_wake_waiters(entry);
             pthread_rwlock_unlock(&entry->rwlock);
             return;
         }
@@ -135,8 +136,7 @@ void cache_append(CacheEntry* entry, const void* data, size_t size)
     memcpy(entry->data + entry->size, data, size);
     entry->size += size;
 
-    sem_post(&entry->sem);
-
+    cache_wake_waiters(entry);
     pthread_rwlock_unlock(&entry->rwlock);
 }
 
@@ -156,7 +156,7 @@ void cache_finish(CacheEntry* entry, int failed)
     pthread_rwlock_wrlock(&entry->rwlock);
     entry->failed |= failed;
     entry->done = 1;
-    sem_post(&entry->sem);
+    cache_wake_waiters(entry);
     pthread_rwlock_unlock(&entry->rwlock);
 }
 
@@ -170,12 +170,19 @@ int cache_copy_next(
 {
     while (1)
     {
-        pthread_rwlock_rdlock(&entry->rwlock);
+        CacheWaiter waiter;
+        if (sem_init(&waiter.sem, 0, 0) != 0)
+            return -1;
+
+        pthread_rwlock_wrlock(&entry->rwlock);
 
         if (*offset < entry->size || entry->done)
         {
             size_t remaining = entry->size - *offset;
-            *copy_size = remaining < CACHE_CHUNK_SIZE ? remaining : CACHE_CHUNK_SIZE;
+
+            *copy_size = remaining < CACHE_CHUNK_SIZE
+                             ? remaining
+                             : CACHE_CHUNK_SIZE;
             *copy = NULL;
 
             if (*copy_size > 0)
@@ -185,6 +192,7 @@ int cache_copy_next(
                 if (!*copy)
                 {
                     pthread_rwlock_unlock(&entry->rwlock);
+                    sem_destroy(&waiter.sem);
                     return -1;
                 }
 
@@ -196,12 +204,28 @@ int cache_copy_next(
             *failed = entry->failed;
 
             pthread_rwlock_unlock(&entry->rwlock);
+            sem_destroy(&waiter.sem);
             return 0;
         }
 
+        waiter.next = entry->waiters;
+        entry->waiters = &waiter;
+
         pthread_rwlock_unlock(&entry->rwlock);
 
-        while (sem_wait(&entry->sem) == -1 && errno == EINTR)
-            ;
+        while (sem_wait(&waiter.sem) == -1 && errno == EINTR)
+        {
+        }
+
+        pthread_rwlock_wrlock(&entry->rwlock);
+
+        CacheWaiter** link = &entry->waiters;
+        while (*link != &waiter)
+            link = &(*link)->next;
+
+        *link = waiter.next;
+
+        pthread_rwlock_unlock(&entry->rwlock);
+        sem_destroy(&waiter.sem);
     }
 }

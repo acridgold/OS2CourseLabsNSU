@@ -19,6 +19,12 @@
 #define CACHE_CHUNK_SIZE (64 * 1024)
 #define MAX_CACHE_SIZE (10ULL * 1024ULL * 1024ULL * 1024ULL)
 
+typedef struct CacheWaiter
+{
+    sem_t sem;
+    struct CacheWaiter* next;
+} CacheWaiter;
+
 typedef struct CacheEntry
 {
     char* key;
@@ -28,7 +34,7 @@ typedef struct CacheEntry
     int done;
     int failed;
     pthread_rwlock_t rwlock;
-    sem_t sem;
+    CacheWaiter* waiters;
     struct CacheEntry* next;
 } CacheEntry;
 
