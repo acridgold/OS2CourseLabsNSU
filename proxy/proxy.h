@@ -7,6 +7,7 @@
 #include <unistd.h>
 #include <errno.h>
 #include <pthread.h>
+#include <semaphore.h>
 #include <signal.h>
 #include <stdint.h>
 #include <sys/socket.h>
@@ -27,6 +28,7 @@ typedef struct CacheEntry
     int done;
     int failed;
     pthread_rwlock_t rwlock;
+    sem_t sem;
     struct CacheEntry* next;
 } CacheEntry;
 

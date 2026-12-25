@@ -40,6 +40,15 @@ CacheEntry* cache_get_or_create(const char* key, int* created)
         return NULL;
     }
 
+    if (sem_init(&cur_node->sem, 0, 0) != 0)
+    {
+        pthread_rwlock_destroy(&cur_node->rwlock);
+        free(cur_node->key);
+        free(cur_node);
+        pthread_mutex_unlock(&cache_lock);
+        return NULL;
+    }
+
     cur_node->next = cache;
     cache = cur_node;
 
@@ -126,6 +135,8 @@ void cache_append(CacheEntry* entry, const void* data, size_t size)
     memcpy(entry->data + entry->size, data, size);
     entry->size += size;
 
+    sem_post(&entry->sem);
+
     pthread_rwlock_unlock(&entry->rwlock);
 }
 
@@ -145,6 +156,7 @@ void cache_finish(CacheEntry* entry, int failed)
     pthread_rwlock_wrlock(&entry->rwlock);
     entry->failed |= failed;
     entry->done = 1;
+    sem_post(&entry->sem);
     pthread_rwlock_unlock(&entry->rwlock);
 }
 
@@ -188,6 +200,8 @@ int cache_copy_next(
         }
 
         pthread_rwlock_unlock(&entry->rwlock);
-        usleep(1000);
+
+        while (sem_wait(&entry->sem) == -1 && errno == EINTR)
+            ;
     }
 }
